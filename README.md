@@ -8,6 +8,21 @@ NTQQ的FTS5全文搜索用了专有的`pinyin_letter` tokenizer，没法离线�
 
 附赠小工具`export_fav_emoji.py`，可以导出收藏的表情，不需要解密数据库🤓👍
 
+### 导出行为与失败条件
+
+- 加解密全部通过 Python 库在进程内完成；先跳过原始文件的 1024 字节 QQ 头，把正文（以及存在时的同名 `-wal`）只读复制到输出目录下的隐藏临时目录。原始加密库、`-wal` 和实际 QQ 数据不会被写入或删除。
+- 小库按原参数（4096 字节页、4000 轮、HMAC-SHA1，必要时自动回退 HMAC-SHA512）直接导出。
+- 超过约 1 GiB 的库：剥离 QQ 头后标准 SQLite 把第 262145 页当作保留页，而 QQ 布局的数据在同号页上。解码器会先用 `sqlcipher3` 执行 `PRAGMA quick_check(1)` 找引用，确认第 262144 页全零后，把第 262145 页的密文与 IV 搬到第 262144 页、重算 HMAC，并用 `cryptography` 解密/改写/重新加密父页中的 cell 或右子指针，最后用 `sqlcipher3` 的 `sqlcipher_export` 导出标准明文库。[见讨论](https://github.com/orgs/QQBackup/discussions/92)
+- 原生 `sqlcipher3` 的 `quick_check(1)` 一次只返回首条错误报告，因此迁移后会再次复查临时副本；若仍报告锁页引用，则按多处引用处理并放弃导出。锁页只在空闲列表出现时跳过迁移；若锁页是根页、被多处引用、位于溢出链中，或前一页并非全零，解码器会**放弃并报错**，不会产出看似成功的半成品。
+- 密钥错误、缺少 `sqlcipher3`/`cryptography`、空间不足、`sqlcipher_export` 或 AES 操作失败都会抛出错误；导出成功前不会替换目标文件，失败时不会留下隐藏临时目录或半成品，已有的同名输出保持不变。
+- `export.py` 现在会明确打印失败原因并继续处理其他数据库，最后以非零退出码结束；它**不再**在解密失败时把原始加密文件直接复制成导出目录里的同名 `.db`。
+- 临时副本和正在导出的明文都放在输出目录内，请预留至少能容纳“源库大小 + 导出明文大小”的空间（大库导出还需要额外一些时间）。已经存在的同名输出会被跳过，而不是重新解密。
+- 带 `-wal` 的库会把尚未 checkpoint 的提交合并进最终导出的单个明文库，不把 `-wal` 留在输出目录。
+
+### 来源与许可
+
+`ntqq_decrypt.py` 的解密核心拆用自 [miniyu157/qq-dump](https://github.com/miniyu157/qq-dump) 提交 [`ac7dbb8aee5b29d0c0c4e82743c4927a5febd24f`](https://github.com/miniyu157/qq-dump/blob/ac7dbb8aee5b29d0c0c4e82743c4927a5febd24f/cli/decrypt_db.py) 的 `cli/decrypt_db.py`（MIT）。已去掉其命令行/密钥规则解析层，并把上游的 `sqlcipher`/`openssl` CLI 调用替换为 PyPI 的 `sqlcipher3` 绑定与 `cryptography`。原版权声明与 MIT 许可全文保留在 [`THIRD_PARTY_LICENSES/qq-dump-MIT.txt`](THIRD_PARTY_LICENSES/qq-dump-MIT.txt)。
+
 ## 使用方法
 
 暂时只支持Windows，有意向者可以实现其他OS支持。

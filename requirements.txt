@@ -1,3 +1,4 @@
 tqdm
 sqlcipher3
+cryptography
 filetype

@@ -4,6 +4,8 @@ import shutil
 import traceback
 from sqlcipher3 import dbapi2 as sqlcipher
 
+from ntqq_decrypt import db_decrypt
+
 
 class bcolors:
     INFO = "\033[90m"
@@ -120,56 +122,16 @@ def input_time(prompt):
     return time
 
 
-def decrypt(dbpath, dbfile, key):
+def decrypt(dbpath, dbfile, key, *, verbose=False):
     if os.path.exists(dbfile):
         print(f"{bcolors.WARNING}{dbfile} 已存在，跳过解密{bcolors.ENDC}")
         return
 
-    tempfile = dbfile.replace(".db", ".clean.db")
-    with open(dbpath, "rb") as f:
-        f.seek(1024)  # 跳过前1024字节
-        with open(tempfile, "wb") as tempf:
-            tempf.write(f.read())  # 将剩余部分写入临时文件
-
-    # create new plaintext database
-    # db2 = sqlite3.connect(dbfile)  # type: ignore
-    # db2.commit()
-    # db2.close()
-
-    conn = sqlcipher.connect(tempfile)  # type: ignore
     try:
-        conn.execute(f"PRAGMA key = '{key}';")
-        # db.execute(f"PRAGMA cipher_page_size = 4096;")
-        conn.execute(f"PRAGMA kdf_iter = 4000;")
-        conn.execute(f"PRAGMA cipher_hmac_algorithm = HMAC_SHA1;")
-        conn.execute(f"PRAGMA cipher_default_kdf_algorithm = PBKDF2_HMAC_SHA512;")
-        conn.execute("PRAGMA synchronous=OFF")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        conn.execute("PRAGMA journal_mode=OFF")
-        # db.execute(f"PRAGMA cipher = 'aes-256-cbc';")
-        conn.execute(f"ATTACH DATABASE '{dbfile}' AS plaintext KEY '';")
-        conn.execute(f"SELECT sqlcipher_export('plaintext');")
-        conn.execute(f"DETACH DATABASE plaintext;")
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        conn.close()
-        if os.path.exists(tempfile):
-            os.remove(tempfile)
-        if os.path.exists(dbfile):
-            os.remove(dbfile)
+        db_decrypt(dbpath, dbfile, key, "HMAC_SHA1", verbose=verbose)
+    except Exception:
         traceback.print_exc()
-        raise e
-
-    # print tables
-    # conn = sqlite3.connect(dbfile)  # type: ignore
-    # cursor = conn.cursor()
-    # cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-    # tables = cursor.fetchall()
-    # print(f"Tables in {dbfile}: {[table[0] for table in tables]}")
-    # conn.close()
-
-    os.remove(tempfile)
+        raise
 
     filesize = os.path.getsize(dbfile)
     print(f"{bcolors.OKGREEN}已解密 {dbfile}, 体积: {filesize_format(filesize)}{bcolors.ENDC}")
